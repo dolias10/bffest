@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title></title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #fbe4ec;
+    color: #4a3b41;
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    word-break: keep-all;          /* 한글이 단어 중간에서 끊기지 않게 */
+  }
+
+  /* 게임 상자: clamp(최소, 원하는 값, 최대). 가운데 위에 붙입니다 */
+  #game {
+    width: clamp(560px, 40vw, 780px);
+    height: clamp(340px, 42vh, 450px);
+    margin: 0 auto;
+    display: grid;
+    grid-template-rows: 40% 60%;   /* 위: 장면, 아래: 대화 */
+    grid-template-columns: 100%;
+    border: 1px solid #d995ac;
+    background: #fff8fa;
+  }
+
+  /* ① 장면 영역 */
+  #scene { position: relative; overflow: hidden; min-height: 0; border-bottom: 1px solid #d995ac; }
+  #bg { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #bg.ending { object-fit: contain; }   /* 엔딩 그림은 세 명이 잘리지 않게 */
+
+  #gauge {
+    position: absolute; top: 8px; left: 8%; right: 8%;
+    display: flex; align-items: center; gap: 8px;
+    padding: 5px 10px;
+    background: #fff8fa; border: 1px solid #d995ac;
+    font-size: 13px; font-weight: bold;
+  }
+  #bar { flex: 1; height: 14px; border: 1px solid #d995ac; background: #fff; }
+  #fill { width: 0; height: 100%; background: #f28cab; }
+
+  /* ② 대화 영역 */
+  #dialog { position: relative; display: flex; gap: 10px; padding: 8px 10px; min-height: 0; cursor: pointer; }
+
+  /* 증명사진 칸 (3:4 비율) */
+  #photo { width: 66px; height: 88px; flex-shrink: 0; border: 1px solid #d995ac; background: #ffeef3; }
+  #face { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+  #talk { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
+  #name { display: inline-block; min-width: 56px; padding: 1px 10px; text-align: center; font-size: 12px; font-weight: bold; border: 1px solid #d995ac; background: #ffe3ec; }
+  #text { font-size: 13px; line-height: 1.5; margin: 4px 0; padding-right: 14px; }
+
+  /* 선택지: 2열 2행 */
+  #choices { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  button {
+    font: inherit; font-size: 11px; line-height: 1.3; color: inherit;
+    padding: 3px 6px; background: #ffe3ec; border: 1px solid #d995ac; cursor: pointer;
+  }
+  button:hover, button:focus-visible { background: #ffd3e0; }
+  /* 시작 / 다시 하기 버튼 */
+  button.single { grid-column: 1 / -1; justify-self: center; font-size: 13px; padding: 7px 22px; margin-top: 8px; }
+
+  #arrow { position: absolute; right: 9px; bottom: 4px; font-size: 10px; color: #d56f8e; }
+  [hidden] { display: none !important; }
+
+  /* 좁은 화면(휴대폰): 선택지를 한 줄에 하나씩 */
+  @media (max-width: 600px) {
+    #game { width: 100%; height: 560px; grid-template-rows: 150px minmax(0, 1fr); }
+    #choices { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div id="game">
+  <div id="scene">
+    <img id="bg" alt="">
+    <div id="gauge"><span id="valueName"></span><div id="bar"><div id="fill"></div></div></div>
+  </div>
+  <div id="dialog">
+    <div id="photo"><img id="face" alt=""></div>
+    <div id="talk">
+      <div id="name"></div>
+      <p id="text"></p>
+      <div id="choices"></div>
+    </div>
+    <span id="arrow">▼</span>
+  </div>
+</div>
+
+<script>
+// ===== 1. 말하는 사람 (캐릭터는 이미지 파일 이름을 그대로 사용) =====
+const HS = 'harin_smile',  HB = 'harin_bitter';
+const SS = 'seoa_smile',   SB = 'seoa_bitter';
+const DS = 'doyoon_smile', DB = 'doyoon_bitter';
+const N = 'narration';     // 해설
+const ME = 'me';           // 플레이어
+const NAMES = { harin: '하린', seoa: '서아', doyoon: '도윤' };
+
+// ===== 2. 시나리오 =====
+// 대사 한 줄 = [말하는 사람, 내용]
+// 선택지 하나 = [선택지 문장, 점수, [반응 대사들]]
+const EPISODES = [
+{
+  value: '배려', fail: '배려가', bg: 'bg_consideration',
+  turns: [
+  { // 선택 1
+    intro: [
+      [N, '축제 5일 전, 방과 후. 모두 돌아간 교실에서 하린이 혼자 포스터를 고치고 있다.'],
+      [N, '한참 화면을 바라보던 하린이 지우개를 내려놓는다.'],
+      [HB, '아... 이것도 아닌 것 같은데.'],
+      [HB, '처음 생각했던 분위기가 잘 안 나와.'],
+      [HS, '괜찮아. 조금만 더 하면 끝날 거야.']
+    ],
+    choices: [
+      ['어디를 가장 고치고 싶은지 먼저 보여줄래? 네가 원하는 분위기는 네가 정하고, 나머지 작업 중 내가 맡을 수 있는 부분을 같이 나누자.', 10,
+        [[HS, '여기 하늘색이 자꾸 마음에 걸려. 그럼... 글자 배치는 같이 봐 줄래?'], [N, '하린이 의자를 당겨 옆자리를 만든다.']]],
+      ['천천히 해. 우리야 여기서 기다리는 데 익숙하니까. 그래도 도와줄 건 말해 줘.', 7,
+        [[HB, '아... 기다리게 해서 미안. 그럼 이 테두리만 부탁할게.'], [N, '하린의 손이 조금 빨라진다.']]],
+      ['혼자 다 할 거라더니 결국 늦어졌네. 이제 우리도 기다리기 힘드니까 빨리 정해.', 5,
+        [[HB, '...응. 오늘 안에 정할게.'], [N, '하린은 더 말하지 않고 화면으로 고개를 돌린다.']]],
+      ['네가 맡았으니 네가 끝내. 우리까지 붙잡지 말고.', 0,
+        [[HB, '알았어. 먼저 가.'], [N, '교실에는 다시 마우스 소리만 남는다.']]]
+    ]
+  },
+  { // 선택 2
+    intro: [
+      [N, '축제 4일 전, 점심시간. 하린이 혼자 디자인 시안을 다시 정리하고 있다.'],
+      [ME, '아직도 수정하고 있어?'],
+      [HB, '응. 사실 부탁하면 다들 자기 일을 멈춰야 하잖아.'],
+      [HB, '괜히 나 때문에 다른 친구들이 더 바빠질까 봐.']
+    ],
+    choices: [
+      ['네가 중요하게 생각하는 그림 부분은 직접 정해 줘. 대신 출력 준비와 테두리 장식은 내가 맡을게. 중간 시안도 함께 확인하자.', 10,
+        [[HS, '그럼 가운데 그림은 내가 끝까지 그려 볼게. 이거, 중간에 꼭 봐 줘.'], [N, '하린이 시안 두 장을 건넨다.']]],
+      ['네 기준에 맞추느라 다들 바빠지는 건 이제 익숙하니까. 뭐부터 도와주면 돼?', 7,
+        [[HB, '내가 좀 그렇지... 그럼 출력 크기만 확인해 줘.'], [N, '하린은 웃어 보이지만 시선은 책상에 머문다.']]],
+      ['처음부터 그렇게 까다롭게 고르지만 않았어도 여기까지 안 밀렸겠지. 그래도 남은 일은 말해 봐.', 5,
+        [[HB, '까다로웠구나, 내가...'], [HB, '아니야, 테두리 정도만 해 주면 돼.']]],
+      ['네가 마음에 들 때까지 혼자 고쳐. 우리한테 또 다시 하라고 하지 말고.', 0,
+        [[HB, '응. 그게 편하겠다.'], [N, '하린은 시안을 자기 쪽으로 끌어당긴다.']]]
+    ]
+  },
+  { // 선택 3
+    intro: [
+      [N, '축제 3일 전, 준비실. 인쇄된 포스터의 중요한 색이 원래 디자인과 다르게 나왔다.'],
+      [HB, '이렇게 나올 줄은 몰랐어.'],
+      [HB, '내가 마지막으로 확인했어야 했는데...'],
+      [HB, '이제 와서 다시 만들기에는 시간이 부족하겠지?']
+    ],
+    choices: [
+      ['지금 와서 완벽하게 고칠 시간은 없잖아. 계속 그렇게 신경 쓰더니 결국 이거네.', 5,
+        [[HB, '그러게. 내가 다 망쳤네...'], [N, '하린은 포스터 끝을 만지작거린다.']]],
+      ['네가 실수했으니 네가 해결해. 이제 다들 기다려 줄 여유 없어.', 0,
+        [[HB, '...응. 내가 알아서 할게.'], [N, '하린은 포스터를 말아 들고 혼자 자리를 옮긴다.']]],
+      ['속상하겠다. 네가 공들인 디자인이니까 더 신경 쓰일 거야. 살릴 수 있는 부분을 같이 확인하고, 네가 원한 분위기를 유지할 다른 방법을 찾아보자.', 10,
+        [[HS, '응, 확인을 놓친 건 나야. 그래도 바탕은 살릴 수 있겠다. 색지를 덧대 볼까?'], [N, '둘은 색지를 하나씩 대 보며 가장 가까운 색을 찾는다.']]],
+      ['이 정도면 괜찮아. 네 눈에만 큰일이지, 우린 어차피 대충 봐도 모르니까.', 7,
+        [[HB, '그런가... 다행이긴 한데.'], [N, '하린은 달라진 색을 한 번 더 바라본다.']]]
+    ]
+  }],
+  outro: [
+    [HS, '처음에는 내가 다 해야 한다고 생각했어. 다른 사람한테 부탁하는 게 괜히 미안했거든.'],
+    [HS, '그런데 같이하니까 생각보다 훨씬 수월하네.'],
+    [N, '하린이 완성된 포스터를 친구들에게 펼쳐 보이며 웃는다.']
+  ]
+},
+{
+  value: '존중', fail: '존중이', bg: 'bg_respect',
+  turns: [
+  { // 선택 4
+    intro: [
+      [N, '같은 날 운영 회의. 하린의 포스터 옆에서 포토존 운영 방식을 정하기로 했다.'],
+      [DS, '회전이 빠르게, 사진 촬영만 하는 건 어때?'],
+      [SS, '사진만 찍고 가는 것보다는 짧은 메시지도 남길 수 있으면 좋겠어.'],
+      [DB, '그러면 시간이 너무 오래 걸릴 것 같은데?'],
+      [SB, '그렇지만 그냥 사진만 찍으면 다른 포토존이랑 크게 다를 게 없잖아.'],
+      [N, '서아는 더 이상 말을 잇지 않고 펜 끝만 바라본다.']
+    ],
+    choices: [
+      ['좋아, 서아 이야기부터 들어보자. 회의가 길어지는 건 뭐, 이제 놀랍지도 않네.', 7,
+        [[SB, '어... 짧게 말할게. 메시지 카드 같은 거였어.'], [N, '서아의 말이 점점 빨라진다.']]],
+      ['그 아이디어로 만들고 싶은 경험이 뭔지 먼저 듣고 싶어. 준비 시간과 필요한 물품도 같이 따져보자.', 10,
+        [[SS, '나중에 다시 와서 읽어 보는 거! 카드랑 펜, 작은 게시판이면 돼.'], [DS, '그 정도면 계산해 볼 만하네.']]],
+      ['그렇게 특별한 아이디어라면 얼마나 특별한지 한번 들어나 보자.', 5,
+        [[SB, '그렇게 대단한 건 아니고... 그냥 메시지 남기는 거야.'], [N, '서아가 적어 온 메모를 반으로 접는다.']]],
+      ['실현도 못 할 의견이면 시간 낭비하지 말고 접자.', 0,
+        [[SB, '...그래. 사진만 찍는 걸로 해.'], [N, '서아는 메모장을 덮는다.']]]
+    ]
+  },
+  { // 선택 5
+    intro: [
+      [N, '축제 2일 전, 최종 회의. 정리된 계획에는 메시지를 남기는 부분이 빠져 있다.'],
+      [SB, '그런데 이건 내가 처음 생각했던 거랑 조금 다른데...'],
+      [DB, '시간이 부족하니까 꼭 필요한 부분만 남겼어.'],
+      [SB, '그렇구나. 내가 생각했던 건 단순히 사진을 찍는 게 아니었는데.']
+    ],
+    choices: [
+      ['아이디어는 네가 냈어도 다 같이 준비하잖아. 네 의도만 고집할 수는 없지.', 5,
+        [[SB, '고집하려던 건 아니었는데.'], [SB, '알았어. 다 같이 하는 거니까.']]],
+      ['우리가 편한 부분만 남기면서 네가 원한 경험은 빠졌네. 네가 꼭 살리고 싶은 요소를 정하고, 가능한 방법으로 함께 수정해 보자.', 10,
+        [[SS, '한 줄이라도 직접 남기는 거, 그거 하나면 돼.'], [DS, '작은 카드로 하면 되겠다. 계획 다시 고치자.']]],
+      ['네 의견도 꽤 반영했어. 이 정도면 네 아이디어라고 해도 되겠네?', 7,
+        [[SB, '응... 이름은 그렇게 해도 되겠지.'], [N, '서아는 계획표를 한 번 더 읽는다.']]],
+      ['이미 정했어. 네가 낸 아이디어라고 네가 결정권까지 갖는 건 아니야.', 0,
+        [[SB, '맞아. 내가 정하는 건 아니지.'], [N, '회의가 끝날 때까지 서아는 입을 열지 않는다.']]]
+    ]
+  },
+  { // 선택 6
+    intro: [
+      [N, '축제 당일 시범 운영. 한 학생이 사용 방법을 잘 모르겠다며 그냥 돌아간다.'],
+      [SB, '아까 학생도 어떻게 이용하는지 잘 모르겠다고 했잖아.'],
+      [DB, '지금 안내판까지 만들면 시작 시간이 늦어질 수도 있어.'],
+      [SB, '그럼... 그냥 지금대로 해야 하나?']
+    ],
+    choices: [
+      ['이제 네 의견은 그만 듣자. 네가 말한 방식 때문에 운영이 늦어졌어.', 0,
+        [[SB, '...미안. 이제 아무 말 안 할게.'], [N, '서아는 포토존에서 한 걸음 물러선다.']]],
+      ['그럼 네가 설명 담당하면 되겠네. 네 아이디어니까 제일 잘 알겠지. 우리가 또 맞춰야겠지만.', 7,
+        [[SB, '내가 다? ...알았어, 옆에 서 있을게.'], [N, '서아는 혼자 설명할 말을 작게 연습한다.']]],
+      ['이럴 줄 알았으면 처음부터 쉬운 걸로 했지. 이제 와서 네 아이디어를 고치자니 번거롭네.', 5,
+        [[SB, '번거롭게 해서 미안. 그냥 둬도 돼.'], [N, '서아가 안내 문구를 적던 종이를 구긴다.']]],
+      ['방금 학생도 사용법을 몰랐으니 네가 제안한 안내가 필요할 수 있겠다. 네 생각을 듣고 남은 시간 안에 가능한 방법을 함께 정하자.', 10,
+        [[SS, '크게 말고, 그림 세 칸짜리면 금방 만들 수 있어!'], [DS, '좋아. 내가 종이 가져올게.']]]
+    ]
+  }],
+  outro: [
+    [SS, '내 생각이 항상 그대로 받아들여져야 하는 건 아니겠지.'],
+    [SS, '그래도 왜 그렇게 결정했는지, 내 의견을 어떻게 생각하는지는 서로 이야기할 수 있었으면 좋겠어.'],
+    [N, '서아가 완성된 안내판을 바라보며 웃는다.']
+  ]
+},
+{
+  value: '협동', fail: '협동이', bg: 'bg_cooperation',
+  turns: [
+  { // 선택 7
+    intro: [
+      [N, '축제 시작 1시간 전. 도윤의 체크리스트에는 거의 모든 칸에 자기 이름이 적혀 있다.'],
+      [DS, '장식은 내가 확인할게.'],
+      [DB, '물품도 내가 한 번 더 점검해야겠어.'],
+      [DB, '다른 사람들은 일단 맡은 것만 진행해 줘.']
+    ],
+    choices: [
+      ['꼼꼼하긴 하다. 우리가 하면 불안해서 네가 다 하는 게 제일 편하겠지? 어디부터 거들면 돼?', 7,
+        [[DB, '그런 건 아닌데... 그럼 물품 상자만 봐 줘.'], [N, '도윤은 나머지 목록을 여전히 손에 쥐고 있다.']]],
+      ['네가 전체를 놓치지 않으려고 일을 다 쥐고 있네. 남은 일을 펼쳐놓고 네가 확인할 부분과 우리가 맡을 부분을 같이 나누자.', 10,
+        [[DS, '...그럴까. 시설 점검은 내가 할게. 장식이랑 물품은 부탁해.'], [N, '도윤이 체크리스트를 책상 가운데에 펼친다.']]],
+      ['다 네 방식대로 할 거면 우리한테 역할을 나눠줄 필요도 없었잖아. 이제 와서 바쁘다고 하면 어떡해?', 5,
+        [[DB, '바쁘다고 한 적 없어. 계획대로 하는 중이야.'], [N, '도윤의 목소리가 딱딱해진다.']]],
+      ['혼자 하겠다고 한 건 너야. 그러니 끝까지 네가 해.', 0,
+        [[DB, '그래. 신경 쓰지 마.'], [N, '도윤은 상자를 혼자 들어 올린다.']]]
+    ]
+  },
+  { // 선택 8
+    intro: [
+      [N, '시작 30분 전. 장식은 두 사람이 겹쳐 옮겼고, 입구 안내판은 아직 비어 있다.'],
+      [DB, '분명히 각자 진행한다고 했는데 왜 일이 겹친 거지?'],
+      [DB, '그리고 안내판은 누가 하기로 했더라?'],
+      [DB, '이렇게 되면 계획을 다시 세워야 하잖아.']
+    ],
+    choices: [
+      ['우리가 네 머릿속을 읽을 수는 없잖아. 지금이라도 체크리스트를 같이 보면 되겠네.', 7,
+        [[DB, '적어 놨다고 생각했지... 자, 봐.'], [N, '도윤이 목록을 조금 늦게 내민다.']]],
+      ['혼자 관리하겠다더니 상황은 아무도 모르네. 계획표는 참 멋지게 만들었어.', 5,
+        [[DB, '비꼴 시간에 상자나 옮겨.'], [N, '도윤은 계획표를 접어 주머니에 넣는다.']]],
+      ['누가 잘못했는지부터 따지지 말고 각자 지금 뭘 하는지 적어 보자. 안내판 담당부터 정하고, 겹친 사람은 빠진 일을 맡으면 돼.', 10,
+        [[DS, '좋아. 안내판은 서아, 글씨 그림은 하린한테 부탁하자.'], [N, '빈칸마다 세 사람의 이름이 채워진다.']]],
+      ['계획 짠 사람이 알아서 해. 난 내 거 했으니까 됐어.', 0,
+        [[DB, '...알았어. 내가 할게.'], [N, '도윤은 안내판과 목록을 번갈아 본다.']]]
+    ]
+  },
+  { // 선택 9
+    intro: [
+      [N, '시작 10분 전. 조명 확인, 바닥 테이프, 소품 정리가 남았다.'],
+      [DB, '아직 세 개 남았어.'],
+      [DB, '이건 내가 빨리 하면...'],
+      [DB, '...아니, 시간이 될까?']
+    ],
+    choices: [
+      ['이제야 우리한테 물어보네. 됐고, 하나 줘 봐.', 7,
+        [[DB, '...그럼 테이프 부탁해.'], [N, '도윤은 멋쩍게 테이프를 건넨다.']]],
+      ['10분 남기고 나한테 묻지 마. 못 끝내면 네 책임이지.', 0,
+        [[DB, '그래, 내 책임이지.'], [N, '도윤은 말없이 조명 쪽으로 뛰어간다.']]],
+      ['급한 것부터 셋이 하나씩 맡자. 조명은 네가 제일 잘 아니까 부탁하고, 끝나면 서로 한 번씩만 확인하자.', 10,
+        [[DS, '응. 테이프랑 소품은 맡길게. 끝나면 조명도 한 번 봐 줘.'], [N, '세 곳에서 동시에 “확인!” 소리가 난다.']]],
+      ['그러니까 진작 말했어야지. 네 목록 기다리다 시간 다 갔잖아.', 5,
+        [[DB, '지금 그 얘기 해야 해?'], [N, '도윤은 혼자 소품 상자를 뒤적인다.']]]
+    ]
+  }],
+  outro: [
+    [DS, '체크리스트에 처음엔 내 이름만 있었네.'],
+    [DS, '다음엔... 처음부터 같이 적자.'],
+    [N, '하린의 포스터와 서아의 안내판 곁에 마지막 소품이 놓이자, 세 사람의 포토존이 완성되었다.']
+  ]
+}];
+
+const GOOD_LINES = [
+  [N, '축제가 시작되자 포토존에는 사람들이 하나둘 모여들었다.'],
+  [N, '준비하는 동안에는 예상하지 못한 일도 많았지만, 축제는 성공이었다.']
+];
+const TRUE_LINES = [
+  [N, '축제가 시작되자 포토존에는 사람들이 하나둘 모여들었다.'],
+  [N, '준비하는 동안에는 예상하지 못한 일도 많았지만, 축제는 대성공이었다.'],
+  [N, '같이 축제를 준비했던 시간은 평생 기억에 남을 것이다.']
+];
+
+// ===== 3. 화면 요소 가져오기 =====
+const $ = id => document.getElementById(id);   // 긴 이름을 짧게 줄인 함수
+const bg = $('bg'), gauge = $('gauge'), valueName = $('valueName'), fill = $('fill');
+const dialog = $('dialog'), photo = $('photo'), face = $('face');
+const nameTag = $('name'), text = $('text'), choices = $('choices'), arrow = $('arrow');
+
+// ===== 4. 게임 상태 (기억해야 하는 값) =====
+let episode;        // 지금 에피소드 (0 배려, 1 존중, 2 협동)
+let turn;           // 이번 에피소드에서 고른 횟수 (0~3)
+let score;          // 이번 가치의 점수 (최대 30)
+let results;        // 끝낸 가치들의 점수 모음
+let lines, index;   // 지금 보여주는 대사 묶음과 그 위치
+let whenDone;       // 대사가 다 끝나면 실행할 함수
+let endButton;      // 마지막 대사에 붙일 버튼 이름 (엔딩에서만 사용)
+let canNext = false;   // 대화창 클릭으로 넘길 수 있는지
+let canChoose = false; // 선택지를 고를 수 있는지
+let lockTime = 0;      // 버튼을 누른 시각 (더블클릭 방지)
+
+function setBackground(file, isEnding) {
+  bg.src = 'assets/' + file + '.png';   // 상대 경로
+  bg.className = isEnding ? 'ending' : '';
+}
+
+function addButton(label, onClick, className) {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.className = className || '';
+  button.onclick = function (event) {
+    event.stopPropagation();   // 클릭이 대화창까지 전달되지 않게 막기
+    onClick();
+  };
+  choices.appendChild(button);
+}
+
+// ===== 5. 시작 화면 =====
+function showTitle() {
+  setBackground('bg_consideration');
+  gauge.hidden = true;
+  photo.hidden = true;
+  nameTag.hidden = true;
+  text.hidden = true;
+  arrow.hidden = true;
+  addButton('축제 준비하기', startGame, 'single');
+}
+
+// 처음 시작과 다시 시작이 같은 함수를 써서, 이전 기록이 남지 않음
+function startGame() {
+  lockTime = Date.now();
+  results = [];
+  nameTag.hidden = false;
+  text.hidden = false;
+  startEpisode(0);
+}
+
+function startEpisode(number) {
+  episode = number;
+  turn = 0;
+  score = 0;                       // 가치가 바뀌면 점수 초기화
+  setBackground(EPISODES[episode].bg);
+  valueName.textContent = EPISODES[episode].value;
+  fill.style.width = '0%';
+  gauge.hidden = false;
+  nextStep();
+}
+
+// ===== 6. 대사 보여주기 =====
+function play(newLines, done, buttonLabel) {
+  lines = newLines;
+  index = 0;
+  whenDone = done;
+  endButton = buttonLabel;
+  showLine();
+}
+
+function showLine() {
+  const who = lines[index][0];
+  const isCharacter = who !== N && who !== ME;
+
+  choices.innerHTML = '';
+  photo.hidden = !isCharacter;     // 해설·플레이어는 사진 칸을 숨김
+  if (isCharacter) face.src = 'assets/' + who + '.png';
+
+  if (who === N) nameTag.textContent = '…';
+  else if (who === ME) nameTag.textContent = '나';
+  else nameTag.textContent = NAMES[who.split('_')[0]];  // 'harin_smile' → 'harin'
+
+  text.textContent = lines[index][1];
+
+  // 엔딩의 마지막 줄이면 화살표 대신 다시 하기 버튼
+  const showEndButton = endButton && index === lines.length - 1;
+  canNext = !showEndButton;
+  arrow.hidden = showEndButton;
+  if (showEndButton) addButton(endButton, startGame, 'single');
+}
+
+dialog.onclick = function () {
+  if (!canNext) return;                    // 선택지가 떠 있으면 무시
+  if (Date.now() - lockTime < 250) return; // 버튼 직후의 연속 클릭 무시
+  index++;
+  if (index < lines.length) showLine();
+  else whenDone();
+};
+
+// ===== 7. 진행 순서와 선택 =====
+function nextStep() {
+  const now = EPISODES[episode];
+  if (turn < 3) {
+    play(now.turns[turn].intro, showChoices);
+  } else if (score < 20) {          // 3번 골랐는데 20점 미만 → 실패
+    showFail();
+  } else {                          // 통과 → 마무리 대사 후 다음 가치
+    play(now.outro, finishEpisode);
+  }
+}
+
+// 마지막 대사는 그대로 두고, 그 아래에 선택지 4개를 표시
+function showChoices() {
+  canNext = false;
+  canChoose = true;
+  arrow.hidden = true;
+  EPISODES[episode].turns[turn].choices.forEach(function (choice) {
+    addButton(choice[0], function () { choose(choice); });
+  });
+}
+
+function choose(choice) {
+  if (!canChoose) return;           // 한 번만 처리
+  canChoose = false;
+  lockTime = Date.now();
+  score += choice[1];               // 점수는 화면에 숫자로 쓰지 않음
+  fill.style.width = (score / 30 * 100) + '%';
+  turn++;
+  play(choice[2], nextStep);        // 반응 대사 → 다음 단계
+}
+
+function finishEpisode() {
+  results.push(score);
+  if (episode < 2) startEpisode(episode + 1);
+  else showEnding();
+}
+
+// ===== 8. 엔딩 =====
+function showFail() {
+  setBackground('ending_fail', true);
+  gauge.hidden = true;
+  const message = '이번에는 우리에게 ' + EPISODES[episode].fail +
+                  ' 조금 부족했던 것 같아. 다시 처음부터 준비해 볼까?';
+  play([[N, message]], null, '다시 축제 준비하기');
+}
+
+function showEnding() {
+  gauge.hidden = true;
+  // every: 세 점수가 "모두" 30점일 때만 true
+  const perfect = results.every(function (s) { return s === 30; });
+  setBackground(perfect ? 'ending_true' : 'ending_good', true);
+  play(perfect ? TRUE_LINES : GOOD_LINES, null, '다시 축제 준비하기');
+}
+
+showTitle();
+</script>
+</body>
+</html>
